@@ -154,3 +154,12 @@ final class ParsingTests: XCTestCase {
         m.summary = .done; XCTAssertEqual(m.statusLabel, "Ready")
     }
 }
+
+final class SpeechFilterTests: XCTestCase {
+    func testPunctuationOnlyIsNotSpeech() {
+        XCTAssertFalse(AppleSpeechTranscriber.hasSpeech(", , , , ,"))
+        XCTAssertFalse(AppleSpeechTranscriber.hasSpeech(" . "))
+        XCTAssertTrue(AppleSpeechTranscriber.hasSpeech("Hello, world."))
+        XCTAssertTrue(AppleSpeechTranscriber.hasSpeech("42"))
+    }
+}

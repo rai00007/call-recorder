@@ -50,14 +50,35 @@ protocol Transcriber {
 }
 
 struct AppleSpeechTranscriber: Transcriber {
+    /// True if the text contains at least one letter or digit. Silent audio can yield results like ", , ,"
+    /// that would otherwise be saved as a bogus transcript.
+    static func hasSpeech(_ text: String) -> Bool { text.contains { $0.isLetter || $0.isNumber } }
+
+    /// The speech service sometimes fails transiently (e.g. "RecogFailed", "Couldn't communicate with a
+    /// helper application", especially right after login or a model install), so retry once.
+    static func segmentsWithRetry(_ url: URL, language: String) async throws -> [Segment] {
+        do { return try await transcribeSegments(url, language: language) }
+        catch {
+            try? await Task.sleep(for: .seconds(2))
+            return try await transcribeSegments(url, language: language)
+        }
+    }
+
     func transcribe(tracks: [(url: URL, who: String)], language: String) async throws -> String {
         var lines: [TranscriptLine] = []
+        var firstError: Error?
         for (url, who) in tracks where FileManager.default.fileExists(atPath: url.path) {
-            for seg in try await transcribeSegments(url, language: language) {
-                let t = seg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !t.isEmpty { lines.append(TranscriptLine(start: seg.start, who: who, text: t)) }
+            do {
+                for seg in try await Self.segmentsWithRetry(url, language: language) {
+                    let t = seg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if Self.hasSpeech(t) { lines.append(TranscriptLine(start: seg.start, who: who, text: t)) }
+                }
+            } catch {
+                // One bad track must not discard the other; only fail if nothing was transcribed at all.
+                firstError = firstError ?? error
             }
         }
+        if lines.isEmpty, let e = firstError { throw e }
         guard !lines.isEmpty else { throw TranscriptionError(errorDescription: "No speech was detected in the recording.") }
         return TranscriptFormat.format(TranscriptFormat.merge(lines))
     }
